@@ -43,7 +43,7 @@
 {% endmacro %}
 
 {% macro grid(kind, owner, total, special_count) %}
-<div class="panel">
+<div class="panel panel-hw">
   {% for i in range(1, total + 1) %}
     {% set raw_link = none if kind == 'panel' else links.get((owner, i)) %}
     {% set n = used.get((owner, i)) if kind == 'panel' else (raw_link.node if raw_link else none) %}
@@ -57,29 +57,44 @@
       else (('⇄ ' ~ peer_port) if (n and peer_port) else '')
     ) %}
     {% set is_sfp = (kind == 'router' and i > special_count) %}
+    {% set is_poe = (kind == 'switch' and i <= special_count) %}
     {% set default_code = (
       ('WAN1' if i == 1 else ('WAN2' if i == 2 else 'P' ~ ('%02d' % i))) if kind == 'firewall'
-      else (('SFP' ~ (i - special_count) ~ '🔆') if is_sfp else ('%02d' % i))
+      else (('SFP' ~ (i - special_count)) if is_sfp else ('%02d' % i))
     ) %}
     {% set port_code = custom_label if custom_label else default_code %}
     {% set search_blob = (
       (n.name ~ ' ' ~ n.type ~ ' ' ~ custom_label ~ ' ' ~ default_code ~ ' ' ~ (n.ip or '') ~ ' ' ~ (n.mac or '') ~ ' v' ~ (vlan or '') ~ ' ' ~ (n.location or '') ~ ' ' ~ (n.notes or '') ~ ' ' ~ jump ~ (' sfp fibra' if is_sfp else ''))
       if n else ('libre ' ~ port_code ~ ' ' ~ default_code ~ (' sfp fibra' if is_sfp else '') ~ ' ' ~ (c.segment if c and c.segment else '') ~ (' v' ~ vlan if vlan else ''))
     ) | lower %}
-    <a class="port {{ 'active' if n else 'free' }}"
+    <a class="port hw-jack {{ 'sfp-cage' if is_sfp else 'rj45-jack' }} {{ 'is-poe' if is_poe else '' }} {{ 'active' if n else 'free' }}"
        data-port-uid="{{ kind }}-{{ owner }}-{{ i }}"
        data-vlan="{{ vlan or '' }}"
        data-search="{{ search_blob }}"
-       {% if n %}data-bg="{{ colores[n.type] }}"{% endif %}
+       {% if n %}data-accent-border="{{ colores[n.type] }}"{% endif %}
        href="{{ url_for('main.port', kind=kind, owner_id=owner, port=i) }}"
-       title="{{ port_code ~ (' (' ~ default_code ~ ')' if custom_label else '') }} — {{ (n.name ~ ' (' ~ n.type ~ ') ' ~ (n.ip or '') ~ (' [' ~ ('Uplink desde ' if link_role == 'parent' else 'Conectado a ') ~ n.name ~ (':' ~ peer_port if peer_port else '') ~ ']') if n else 'libre') }}{{ ' [Fibra Óptica SFP]' if is_sfp else '' }} {{ c.segment if c and c.segment else '' }}">
-      <span class="led"></span>
-      <span class="port-top">
-        {% if n %}{{ iconos[n.type] | safe }}{% endif %}
-        {{ port_code }}{{ '⚡' if kind == 'switch' and i <= special_count }}
-      </span>
-      <small>{{ n.name if n else (c.segment if c and c.segment else ('fibra sfp' if is_sfp else 'libre')) }}</small>
-      <small>{{ jump if jump else ('V' ~ vlan if vlan else '-') }}</small>
+       title="{{ port_code ~ (' (' ~ default_code ~ ')' if custom_label else '') }} — {{ (n.name ~ ' [' ~ n.type ~ '] ' ~ (n.ip or '') ~ (' | ' ~ jump if jump else '') ~ (' | V' ~ vlan if vlan else '')) if n else ('Libre' ~ (' · ' ~ c.segment if c and c.segment else '') ~ (' · V' ~ vlan if vlan else '')) }}">
+      <div class="jack-leds">
+        <span class="led link-led" title="Link"></span>
+        {% if is_poe %}
+        <span class="led poe-led" title="PoE"></span>
+        {% elif vlan %}
+        <span class="vlan-dot" title="VLAN {{ vlan }}">V{{ vlan }}</span>
+        {% endif %}
+      </div>
+
+      <div class="jack-socket" aria-hidden="true">
+        {% if is_sfp %}
+          <span class="sfp-slot"></span>
+          <span class="sfp-latch"></span>
+        {% else %}
+          <span class="rj45-notch"></span>
+          <span class="rj45-pins"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        {% endif %}
+      </div>
+
+      <span class="jack-code">{{ port_code }}</span>
+      <span class="jack-peer">{{ n.name if n else (c.segment if c and c.segment else '') }}</span>
     </a>
   {% endfor %}
 </div>
@@ -715,6 +730,10 @@
   });
   document.querySelectorAll("[data-bg]").forEach(el => {
     el.style.background = el.dataset.bg;
+  });
+  document.querySelectorAll("[data-accent-border]").forEach(el => {
+    const c = el.dataset.accentBorder;
+    el.style.setProperty("--port-color", c);
   });
   document.querySelectorAll("[data-pct]").forEach(el => {
     el.style.width = `${el.dataset.pct}%`;

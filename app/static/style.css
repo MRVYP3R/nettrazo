@@ -515,6 +515,23 @@ button.danger:hover, .danger:hover {
   flex-shrink: 0;
 }
 
+/* Blindaje de tamaño para todos los íconos SVG de NetTrazo */
+svg.dev-ico,
+.node-ico svg,
+.chassis-type svg,
+.port-top svg,
+.tag svg {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  max-width: 18px;
+  max-height: 18px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
 .rack-cabinet {
   position: relative;
   overflow: hidden;
@@ -657,66 +674,195 @@ button.danger:hover, .danger:hover {
   margin-top: 0.65rem;
 }
 
-.panel {
+/* ================= CHASIS DE PUERTOS REALISTAS (RJ45 / SFP) ================= */
+.panel.panel-hw {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 0.4rem;
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 5px;
+  padding: 8px;
+  background: linear-gradient(180deg, rgba(8, 12, 11, 0.95) 0%, rgba(16, 22, 20, 0.92) 100%);
+  border: 1px solid #263238;
+  border-radius: 3px;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.85);
 }
 
-.port {
+.port.hw-jack {
+  --port-color: var(--accent);
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: space-between;
-  min-height: 62px;
-  padding: 0.38rem 0.45rem;
-  border: 1px solid var(--border);
-  background: var(--input-bg);
+  min-height: 68px;
+  padding: 4px 4px 5px;
+  background: linear-gradient(180deg, #161d1b 0%, #0d1210 100%);
+  border: 1px solid #2b3a35;
+  border-radius: 3px;
   color: var(--fg);
-  font-size: 0.72rem;
-  transition: transform 0.12s ease, box-shadow 0.15s ease, opacity 0.2s ease;
+  text-align: center;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.2s ease;
 }
 
-.port:hover {
+.port.hw-jack:hover {
   transform: translateY(-2px);
   border-color: var(--accent);
-  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.45);
+  box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.35);
+  z-index: 2;
   text-shadow: none;
 }
 
-.port.active {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.35);
+.port.hw-jack.active {
+  border-color: var(--port-color);
+  background: linear-gradient(180deg, #1b2623 0%, #101815 100%);
+  box-shadow: inset 0 0 10px rgba(var(--accent-rgb), 0.12);
 }
 
-.port .led {
-  position: absolute;
-  top: 5px;
-  right: 5px;
+.jack-leds {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 10px;
+  padding: 0 2px;
+}
+
+.port.hw-jack .led {
+  position: static;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: #334155;
+  border-radius: 1px;
+  background: #1f2937;
+  border: 1px solid #000;
 }
 
-.port.active .led {
+.port.hw-jack.active .link-led {
   background: #00ff88;
-  box-shadow: 0 0 7px #00ff88;
+  box-shadow: 0 0 6px #00ff88;
   animation: blinkLed 1.4s infinite ease-in-out;
 }
 
-.port-top {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-weight: 700;
+.port.hw-jack.is-poe.active .poe-led {
+  background: #ffb000;
+  box-shadow: 0 0 6px #ffb000;
 }
 
-.port small {
+.port.hw-jack.is-poe.free .poe-led {
+  background: rgba(255, 176, 0, 0.22);
+}
+
+.vlan-dot {
+  font-size: 0.56rem;
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: 2px;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--fg-dim);
+}
+
+.jack-socket {
+  position: relative;
+  width: 34px;
+  height: 24px;
+  margin: 2px 0;
+  background: #050706;
+  border: 1.5px solid #475569;
+  border-radius: 2px;
+  box-shadow: inset 0 3px 5px rgba(0, 0, 0, 0.95);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.port.hw-jack.active .jack-socket {
+  border-color: var(--port-color);
+  background: #08120e;
+}
+
+.rj45-notch {
+  width: 12px;
+  height: 4px;
+  background: #1e293b;
+  border-bottom: 1px solid #475569;
+  border-left: 1px solid #475569;
+  border-right: 1px solid #475569;
+}
+
+.rj45-pins {
+  width: 24px;
+  height: 5px;
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: 1px;
+}
+
+.rj45-pins i {
+  display: block;
+  width: 1.5px;
+  height: 100%;
+  background: #856404;
+  border-radius: 1px;
+}
+
+.port.hw-jack.active .rj45-pins i {
+  background: #fbbf24;
+  box-shadow: 0 0 3px rgba(251, 191, 36, 0.75);
+}
+
+.port.hw-jack.sfp-cage .jack-socket {
+  width: 36px;
+  height: 24px;
+  border: 1.5px solid #94a3b8;
+  background: linear-gradient(180deg, #1e293b 0%, #090d16 100%);
+}
+
+.port.hw-jack.sfp-cage.active .jack-socket {
+  border-color: #38bdf8;
+  box-shadow: inset 0 0 8px rgba(56, 189, 248, 0.45);
+}
+
+.sfp-slot {
+  width: 24px;
+  height: 11px;
+  margin-top: 3px;
+  background: #020617;
+  border: 1px solid #64748b;
+}
+
+.sfp-latch {
+  width: 18px;
+  height: 3px;
+  margin-bottom: 2px;
+  background: #38bdf8;
+  border-radius: 1px;
+}
+
+.jack-code {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--fg);
+  line-height: 1.1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jack-peer {
+  width: 100%;
+  font-size: 0.6rem;
+  line-height: 1.1;
+  color: var(--fg-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.68rem;
+  min-height: 11px;
+}
+
+.port.hw-jack.active .jack-peer {
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .port.dimmed, .core-unit.dimmed, .tree-item.dimmed {
@@ -753,7 +899,6 @@ button.danger:hover, .danger:hover {
   overflow: hidden;
 }
 
-/* Pulso luminoso recorriendo la línea punteada vertical de cada rama */
 .tree ul::before {
   content: "";
   position: absolute;
@@ -775,7 +920,6 @@ button.danger:hover, .danger:hover {
   animation: treePulseDown 2.6s linear infinite;
 }
 
-/* Pequeño desfase para que ramas vecinas no pulsen todas idénticas */
 .tree ul ul::before {
   animation-duration: 3.2s;
   animation-delay: -1.1s;
@@ -800,7 +944,6 @@ button.danger:hover, .danger:hover {
   margin: 0.55rem 0;
 }
 
-/* Conector horizontal punteado desde la línea vertical hacia el nodo */
 .tree ul .tree-item::before {
   content: "";
   position: absolute;
