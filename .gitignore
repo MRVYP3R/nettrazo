@@ -1,0 +1,30 @@
+# === Base de datos local con datos sensibles de tus redes ===
+*.db
+*.sqlite
+*.sqlite3
+nettrazo.db
+nettrazo_backup.db
+
+# === Variables de entorno y secretos (PIN, SECRET_KEY) ===
+.env
+.env.*
+
+# === Entornos virtuales de Python ===
+venv/
+.venv/
+env/
+
+# === Caché y compilados de Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# === Archivos de sistema operativo y editores ===
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+mapred.zip

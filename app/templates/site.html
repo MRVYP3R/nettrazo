@@ -1,0 +1,1150 @@
+{% extends "base.html" %}
+{% macro tree(parent) %}
+<ul>
+  {% for n in nodes if n.parent_id == parent %}
+  <li class="tree-item" data-search="{{ (n.name ~ ' ' ~ n.type ~ ' ' ~ (n.device_model or '') ~ ' ' ~ (n.wan_iface or '') ~ ' ' ~ (n.ip or '') ~ ' ' ~ (n.mac or '') ~ ' v' ~ (n.vlan or '') ~ ' ' ~ (n.location or '') ~ ' ' ~ (n.notes or '') ~ ' ' ~ n.trace_summary) | lower }}">
+    <div class="node-wrap">
+      <a class="node" data-color="{{ colores[n.type] }}" href="?edit={{ n.id }}">
+        <span class="node-title-row">
+          <span class="node-ico" data-color="{{ colores[n.type] }}">{{ iconos[n.type] | safe }}</span>
+          <b>{{ n.name }}</b> <small>[{{ n.type }}{{ ' · ' ~ n.device_model if n.device_model else '' }}]</small>
+        </span>
+        <small>
+          {% if n.type == 'ISP' %}
+            IFACE: <b>{{ n.wan_iface or 'wan1' }}</b> | {{ n.ip or 'WAN/DHCP' }}
+          {% else %}
+            {{ n.ip or 'sin IP' }}{% if n.vlan %} | VLAN {{ n.vlan }}{% endif %}{% if n.parent_port_label %} | puerto {{ n.parent_port_label }}{% endif %}{% if n.local_port_label %} ⇄ local {{ n.local_port_label }}{% endif %}
+          {% endif %}
+          {% if n.trace_steps %}<br><span style="color: var(--accent);">Ruta: {{ n.trace_steps | join(' → ') }}</span>{% endif %}
+          {% if n.notes and n.type in ('ISP', 'Firewall', 'Router') %}<br>{{ n.notes }}{% endif %}
+          {% if n.type == 'Switch' %}<br>PoE: {{ n.poe_ports or 0 }} | sin PoE: {{ n.nopoe_ports or 0 }}{% endif %}
+          {% if n.type == 'Firewall' and n.fw_ports %}<br>Puertos: {{ n.fw_ports }}{% endif %}
+          {% if n.type == 'Router' %}<br>RJ45: {{ n.router_ports or 0 }} | Fibra SFP: {{ n.router_sfp_ports or 0 }}{% endif %}
+        </small>
+      </a>
+      <div class="row no-print" style="gap: .25rem; align-items: center;">
+        {% if n.trace_ports %}
+        <button type="button" class="mini-btn trace-path-btn"
+                data-ports="{{ n.trace_ports | join(',') }}"
+                data-label="{{ n.trace_summary }}"
+                title="Iluminar ruta física en el rack">[TRAZAR]</button>
+        {% endif %}
+        <a href="?clone={{ n.id }}" class="mini-btn" style="text-decoration:none;" title="Clonar nodo con siguiente IP y puerto libre">[CLONAR]</a>
+        <form method="post" action="{{ url_for('main.delete_node', node_id=n.id) }}" class="node-del-form"
+              onsubmit="return confirm('¿Eliminar {{ n.name }} del sistema?')">
+          <button type="submit" class="danger node-del-btn" title="Eliminar {{ n.name }}">[x]</button>
+        </form>
+      </div>
+    </div>
+    {{ tree(n.id) }}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro grid(kind, owner, total, special_count) %}
+<div class="panel">
+  {% for i in range(1, total + 1) %}
+    {% set raw_link = none if kind == 'panel' else links.get((owner, i)) %}
+    {% set n = used.get((owner, i)) if kind == 'panel' else (raw_link.node if raw_link else none) %}
+    {% set link_role = raw_link.role if raw_link else '' %}
+    {% set peer_port = raw_link.peer_port_label if raw_link else '' %}
+    {% set c = cfg.get((kind, owner, i)) %}
+    {% set custom_label = c.label if c and c.label else '' %}
+    {% set vlan = c.vlan if c and c.vlan else (n.vlan if n else none) %}
+    {% set jump = (
+      (n.parent_name ~ ':' ~ n.parent_port_label) if (kind == 'panel' and n and n.parent_name)
+      else (('⇄ ' ~ peer_port) if (n and peer_port) else '')
+    ) %}
+    {% set is_sfp = (kind == 'router' and i > special_count) %}
+    {% set default_code = (
+      ('WAN1' if i == 1 else ('WAN2' if i == 2 else 'P' ~ ('%02d' % i))) if kind == 'firewall'
+      else (('SFP' ~ (i - special_count) ~ '🔆') if is_sfp else ('%02d' % i))
+    ) %}
+    {% set port_code = custom_label if custom_label else default_code %}
+    {% set search_blob = (
+      (n.name ~ ' ' ~ n.type ~ ' ' ~ custom_label ~ ' ' ~ default_code ~ ' ' ~ (n.ip or '') ~ ' ' ~ (n.mac or '') ~ ' v' ~ (vlan or '') ~ ' ' ~ (n.location or '') ~ ' ' ~ (n.notes or '') ~ ' ' ~ jump ~ (' sfp fibra' if is_sfp else ''))
+      if n else ('libre ' ~ port_code ~ ' ' ~ default_code ~ (' sfp fibra' if is_sfp else '') ~ ' ' ~ (c.segment if c and c.segment else '') ~ (' v' ~ vlan if vlan else ''))
+    ) | lower %}
+    <a class="port {{ 'active' if n else 'free' }}"
+       data-port-uid="{{ kind }}-{{ owner }}-{{ i }}"
+       data-vlan="{{ vlan or '' }}"
+       data-search="{{ search_blob }}"
+       {% if n %}data-bg="{{ colores[n.type] }}"{% endif %}
+       href="{{ url_for('main.port', kind=kind, owner_id=owner, port=i) }}"
+       title="{{ port_code ~ (' (' ~ default_code ~ ')' if custom_label else '') }} — {{ (n.name ~ ' (' ~ n.type ~ ') ' ~ (n.ip or '') ~ (' [' ~ ('Uplink desde ' if link_role == 'parent' else 'Conectado a ') ~ n.name ~ (':' ~ peer_port if peer_port else '') ~ ']') if n else 'libre') }}{{ ' [Fibra Óptica SFP]' if is_sfp else '' }} {{ c.segment if c and c.segment else '' }}">
+      <span class="led"></span>
+      <span class="port-top">
+        {% if n %}{{ iconos[n.type] | safe }}{% endif %}
+        {{ port_code }}{{ '⚡' if kind == 'switch' and i <= special_count }}
+      </span>
+      <small>{{ n.name if n else (c.segment if c and c.segment else ('fibra sfp' if is_sfp else 'libre')) }}</small>
+      <small>{{ jump if jump else ('V' ~ vlan if vlan else '-') }}</small>
+    </a>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% block body %}
+<div class="site-topbar-head">
+  <div>
+    <h1>{{ site.name }}</h1>
+    <p style="margin: 0; color: var(--fg-dim);">
+      {{ site.location }}
+      <span class="no-print">
+        | <a href="{{ url_for('main.export_csv', site_id=site.id) }}">[↓] Exportar CSV</a>
+        | <a href="#" id="print-rack-btn">[🖨] Imprimir Hoja de Rack</a>
+      </span>
+    </p>
+  </div>
+
+  <div class="row site-toolbar no-print">
+    <button type="button" id="open-node-modal-btn">[+ NUEVO NODO]</button>
+    <button type="button" class="mini-btn" id="open-wifi-modal-btn">[📶 WIFIS ({{ ssids | length }})]</button>
+    <button type="button" class="mini-btn" id="open-subnet-modal-btn">[🌐 SUBREDES ({{ subnets | length }})]</button>
+    <button type="button" class="mini-btn" id="toggle-panel-bar-btn">[+ PATCH PANEL]</button>
+    <button type="button" class="mini-btn" id="toggle-vlan-bar-btn">[⚙ VLANS ({{ site_vlans | length }})]</button>
+  </div>
+</div>
+
+<!-- DRAWER VLANS -->
+<div id="vlan-drawer" class="compact-drawer no-print" style="display: none;">
+  <div class="terminal-panel-head">
+    <span>[⚙] CATÁLOGO DE VLANS (LÓGICAS Y POR TIPO DE EQUIPO)</span>
+    <button type="button" class="mini-del-btn danger" id="close-vlan-drawer">[x]</button>
+  </div>
+  <datalist id="vlan-role-suggestions">
+    {% for sug in vlan_sugerencias %}
+    <option value="{{ sug }}">
+    {% endfor %}
+  </datalist>
+  <form method="post" action="{{ url_for('main.update_site_vlans', site_id=site.id) }}" style="padding: .85rem;">
+    <div id="site-vlan-rows" style="display: flex; flex-direction: column; gap: .5rem;">
+      {% for t, sv in site_vlans.items() %}
+      <div class="row vlan-rule-row" style="align-items: center;">
+        <input name="vlan_type" list="vlan-role-suggestions" value="{{ t }}" placeholder="Rol / Nombre (ej. Infraestructura, Cámara)" style="min-width: 210px;" required>
+        <input name="vlan_id" type="number" min="1" max="4094" value="{{ sv.vlan or '' }}" placeholder="VLAN ID (ej. 10)" style="width: 140px;" required>
+        <input name="vlan_seg" value="{{ sv.segment or '' }}" placeholder="Segmento CIDR opcional (ej. 10.10.1.0/24)" style="min-width: 240px;">
+        <button type="button" class="danger remove-vlan-btn" style="margin:0; padding: .4rem .65rem;">[x]</button>
+      </div>
+      {% else %}
+      <p id="no-vlan-msg" style="margin: 0; color: var(--fg-dim); font-size: .85rem;">
+        Registra VLANs lógicas (ej. Infraestructura, Gestión, Invitados) o asociadas a un tipo de equipo (ej. Cámara, Impresora).
+      </p>
+      {% endfor %}
+    </div>
+    <div class="row" style="margin-top: .75rem; justify-content: space-between;">
+      <button type="button" class="mini-btn" id="add-vlan-rule-btn">[+] Agregar VLAN</button>
+      <button type="submit" style="width: auto;">Guardar VLANs</button>
+    </div>
+  </form>
+</div>
+
+<!-- DRAWER PATCH PANEL -->
+<div id="panel-drawer" class="compact-drawer no-print" style="display: none;">
+  <div class="terminal-panel-head">
+    <span>[+ RACK] MONTAR NUEVO PATCH PANEL 19"</span>
+    <button type="button" class="mini-del-btn danger" id="close-panel-drawer">[x]</button>
+  </div>
+  <form method="post" action="{{ url_for('main.add_panel', site_id=site.id) }}" class="row" style="padding: .85rem;">
+    <input name="name" placeholder="Nombre (ej. PP-A)" required style="min-width: 200px;">
+    <input name="ports" type="number" min="1" max="96" value="24" aria-label="Puertos" style="width: 100px;">
+    <button type="submit">Montar Patch Panel</button>
+  </form>
+</div>
+
+<!-- MODAL WIFI -->
+<dialog id="wifi-modal" class="hud-modal no-print" style="max-width: 880px;">
+  <div class="terminal-panel-head">
+    <span>[📶] REDES INALÁMBRICAS (SSIDS) DEL SITE — {{ site.name | upper }}</span>
+    <button type="button" class="danger mini-del-btn" id="close-wifi-modal">[x] CERRAR</button>
+  </div>
+  <div style="padding: 1rem;">
+    <form method="post" action="{{ url_for('main.save_ssid', site_id=site.id) }}" class="grid" style="margin-bottom: 1rem;">
+      <label>Nombre de red (SSID)<input name="ssid" placeholder="ej. Corp_WiFi" required></label>
+      <label>Banda / Frecuencia
+        <select name="band">
+          <option value="Dual 2.4/5GHz">Dual 2.4 / 5 GHz</option>
+          <option value="5 GHz">Solo 5 GHz</option>
+          <option value="2.4 GHz">Solo 2.4 GHz</option>
+          <option value="6 GHz (WiFi 6E/7)">6 GHz (WiFi 6E / 7)</option>
+        </select>
+      </label>
+      <label>VLAN ID asignada<input name="vlan" type="number" min="1" max="4094" placeholder="ej. 30"></label>
+      <label>Seguridad
+        <select name="security">
+          <option value="WPA2/WPA3-PSK">WPA2/WPA3-PSK</option>
+          <option value="WPA2-Enterprise (802.1X)">WPA2-Enterprise (802.1X)</option>
+          <option value="Portal Cautivo">Portal Cautivo</option>
+        </select>
+      </label>
+      <label>Access Points<input name="ap_scope" value="Todos los APs"></label>
+      <label>Notas / Clave<input name="notes" placeholder="ej. Enlace oficina / Invitados"></label>
+      <button type="submit">[+] Registrar SSID</button>
+    </form>
+    {% if ssids %}
+    <table class="hud-table">
+      <thead><tr><th>SSID</th><th>Banda</th><th>VLAN</th><th>Seguridad</th><th>APs</th><th>Notas</th><th></th></tr></thead>
+      <tbody>
+        {% for w in ssids %}
+        <tr>
+          <td><b>{{ w.ssid }}</b></td><td>{{ w.band }}</td><td>{{ 'V' ~ w.vlan if w.vlan else '-' }}</td>
+          <td>{{ w.security }}</td><td><small>{{ w.ap_scope or 'Todos los APs' }}</small></td><td><small>{{ w.notes or '-' }}</small></td>
+          <td>
+            <form method="post" action="{{ url_for('main.delete_ssid', ssid_id=w.id) }}" style="margin:0;">
+              <button type="submit" class="danger mini-del-btn">[DEL]</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</dialog>
+
+<!-- MODAL SUBREDES -->
+<dialog id="subnet-modal" class="hud-modal no-print" style="max-width: 960px;">
+  <div class="terminal-panel-head">
+    <span>[🌐] SEGMENTOS DE RED (CAPA 3) — {{ site.name | upper }}</span>
+    <button type="button" class="danger mini-del-btn" id="close-subnet-modal">[x] CERRAR</button>
+  </div>
+  <div style="padding: 1rem;">
+    <form method="post" action="{{ url_for('main.save_subnet', site_id=site.id) }}" class="grid" style="margin-bottom: 1rem;">
+      <label>Nombre del Segmento<input name="name" placeholder="ej. Infraestructura / LAN" required></label>
+      <label>Red CIDR<input name="cidr" placeholder="ej. 10.10.20.0/24" required></label>
+      <label>VLAN ID<input name="vlan" type="number" min="1" max="4094" placeholder="ej. 20"></label>
+      <label>Gateway (opcional)<input name="gateway" placeholder="ej. 10.10.20.1"></label>
+      <label style="grid-column: span 2;">Descripción<input name="notes" placeholder="ej. DHCP / Estáticas"></label>
+      <button type="submit">[+] Registrar Segmento</button>
+    </form>
+    {% for sub in subnets %}
+    <div class="subnet-card" style="margin-bottom: .65rem;">
+      <div class="row" style="justify-content: space-between; align-items: center;">
+        <div><strong>{{ sub.cidr }}</strong> <span>{{ sub.name }}</span> {% if sub.vlan %}<span class="u-badge">VLAN {{ sub.vlan }}</span>{% endif %}</div>
+        <small>Ocupadas: <b>{{ sub.used_count }}/{{ sub.total_hosts }}</b> ({{ sub.pct }}%){% if sub.next_free %} | Libre: <b>{{ sub.next_free }}</b>{% endif %}</small>
+      </div>
+      <div class="subnet-bar-track"><div class="subnet-bar-fill" data-pct="{{ sub.pct }}"></div></div>
+      <small style="color: var(--fg-dim);">GW: <b>{{ sub.gateway }}</b> | Rango: <b>{{ sub.range }}</b></small>
+    </div>
+    {% endfor %}
+  </div>
+</dialog>
+
+<!-- MODAL NUEVO / EDITAR / CLONAR NODO -->
+<dialog id="node-modal" class="hud-modal no-print">
+  <div class="terminal-panel-head">
+    <span id="form">
+      {% if is_clone %}
+        [CLONAR] NUEVO NODO DESDE: {{ edit._cloned_from | upper }}
+      {% elif edit %}
+        [⚙] EDITAR NODO: {{ edit.name | upper }}
+      {% else %}
+        [+] DESPLEGAR NUEVO NODO EN RED
+      {% endif %}
+    </span>
+    <a href="{{ url_for('main.site', site_id=site.id) }}" class="danger mini-del-btn" id="close-node-modal" style="text-decoration:none;">[x] CERRAR</a>
+  </div>
+
+  {% macro v(k) %}{{ edit[k] if edit and edit[k] is not none else '' }}{% endmacro %}
+
+  <datalist id="site-vlans-datalist">
+    {% for label, sv in site_vlans.items() if sv.vlan %}
+    <option value="{{ sv.vlan }}">{{ label }} (VLAN {{ sv.vlan }}{{ ' · ' ~ sv.segment if sv.segment else '' }})</option>
+    {% endfor %}
+  </datalist>
+
+  <form method="post" action="{{ url_for('main.save_node', site_id=site.id) }}" class="grid" id="node-form" style="border: none; background: transparent;">
+    <input type="hidden" name="id" value="{{ v('id') }}">
+
+    <label>Tipo de equipo
+      <select name="type" id="node-type">
+        {% for t in tipos %}
+        <option value="{{ t }}" {{ 'selected' if edit and edit.type == t }}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label>Nombre / Hostname
+      <input name="name" value="{{ v('name') }}" placeholder="ej. ISP-FIBRA, FW-FORTIGATE o RT-CORE-01" required>
+    </label>
+
+    <label>Modelo del equipo
+      <input name="device_model" value="{{ v('device_model') }}" placeholder="ej. FortiGate 100F, MikroTik CCR2004">
+    </label>
+
+    <label class="only-isp">Interfaz / Puerto WAN del ISP
+      <input name="wan_iface" value="{{ v('wan_iface') or 'wan1' }}" placeholder="ej. wan1, wan2 o sfp1">
+    </label>
+
+    <label class="only-firewall">Cantidad de puertos del Firewall
+      <input name="fw_ports" id="fw-ports" type="number" min="1" max="96" value="{{ v('fw_ports') or 8 }}">
+    </label>
+
+    <label class="only-router">Puertos RJ45 / Cobre (1..N)
+      <input name="router_ports" id="router-ports" type="number" min="0" max="96" value="{{ v('router_ports') if edit and edit.router_ports is not none else 4 }}">
+    </label>
+    <label class="only-router">Puertos Fibra Óptica SFP / SFP+ (N+1..Total)
+      <input name="router_sfp_ports" id="router-sfp-ports" type="number" min="0" max="96" value="{{ v('router_sfp_ports') if edit and edit.router_sfp_ports is not none else 0 }}">
+    </label>
+
+    <label class="only-switch">Puertos PoE (1..N)
+      <input name="poe_ports" id="poe-ports" type="number" min="0" max="96" value="{{ v('poe_ports') or 0 }}">
+    </label>
+    <label class="only-switch">Puertos sin PoE (N+1..Total)
+      <input name="nopoe_ports" id="nopoe-ports" type="number" min="0" max="96" value="{{ v('nopoe_ports') or 0 }}">
+    </label>
+
+    <label>Dirección IP / WAN <small id="main-ip-hint" style="color: var(--accent); cursor: pointer;"></small>
+      <input name="ip" id="main-ip-input" value="{{ v('ip') }}" placeholder="192.168.10.x">
+    </label>
+    <label>Dirección MAC
+      <input name="mac" value="{{ v('mac') }}" placeholder="AA:BB:CC:11:22:33">
+    </label>
+    <label class="not-isp">VLAN ID <small id="main-vlan-hint" style="color: var(--accent);">(Auto)</small>
+      <input name="vlan" id="main-vlan-input" list="site-vlans-datalist" type="number" min="1" max="4094" value="{{ v('vlan') }}" placeholder="Auto o elige">
+    </label>
+    <label>Ubicación física / Acometida
+      <input name="location" value="{{ v('location') }}" placeholder="Rack MDF / Acometida Fibra">
+    </label>
+
+    <label class="not-core">Patch Panel (Remate)
+      <select name="panel_id" id="panel-select">
+        <option value="">-- Conexión directa sin panel --</option>
+        {% for p in panels %}
+        <option value="{{ p.id }}" {{ 'selected' if edit and edit.panel_id == p.id }}>{{ p.name }} ({{ p.ports }} pts)</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="not-core" id="panel-port-wrap">Puerto en Patch Panel
+      <select name="panel_port" id="panel-port-select"></select>
+    </label>
+
+    <label>Conectado a (Firewall WAN / Router / Switch / Uplink)
+      <select name="parent_id" id="parent-select">
+        <option value="">-- Ninguno (Nodo raíz / Enlace virtual) --</option>
+        {% for n in nodes if not edit or not edit.id or n.id != edit.id %}
+        <option value="{{ n.id }}" {{ 'selected' if edit and edit.parent_id == n.id }}>
+          {{ n.name }} [{{ n.type }}{{ ' · ' ~ n.device_model if n.device_model else '' }}]
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label id="switch-port-wrap">Puerto del equipo destino (donde entra el cable)
+      <select name="switch_port" id="switch-port-select"></select>
+    </label>
+
+    <label id="local-port-wrap">Puerto local de este equipo (Uplink / Fibra / WAN)
+      <select name="local_port" id="local-port-select"></select>
+    </label>
+
+    <label>Notas / Rol Redundancia / Etiqueta
+      <input name="notes" value="{{ v('notes') }}" placeholder="ej. Enlace fibra SFP1 o wan1 primario">
+    </label>
+
+    <button type="submit">{{ 'Guardar copia de nodo' if is_clone else ('Actualizar nodo' if edit else 'Guardar nodo') }}</button>
+  </form>
+
+  {% if edit and edit.id %}
+  <div class="row" style="padding: 0 1rem 0.9rem; justify-content: space-between; align-items: center;">
+    <div class="row" style="gap: .4rem;">
+      <a href="?clone={{ edit.id }}" class="mini-btn" style="text-decoration:none;">[CLONAR ESTE NODO]</a>
+      <form method="post" action="{{ url_for('main.delete_node', node_id=edit.id) }}"
+            onsubmit="return confirm('¿Eliminar este nodo?')" style="margin:0;">
+        <button class="danger mini-btn" style="margin:0;">[x] Eliminar nodo</button>
+      </form>
+    </div>
+    <a href="{{ url_for('main.site', site_id=site.id) }}">[x] Cancelar edición</a>
+  </div>
+  {% endif %}
+</dialog>
+
+<!-- RACK 19" -->
+<h2 style="margin-top: 0.75rem;">Canvas Visual del Rack (MDF / IDF)</h2>
+
+<div class="search-tracer-bar no-print">
+  <span class="bar-label">[grep // TRAZADOR]</span>
+  <input type="search" id="rack-search" placeholder="Buscar por hostname, IP, MAC, VLAN (ej. v20), ha, sfp o 'libre'..." autocomplete="off">
+  <span id="search-count" class="search-counter"></span>
+  <button type="button" class="mini-btn" id="clear-search-btn" style="display:none;">[x] Limpiar</button>
+</div>
+
+{% if rack_vlans %}
+<div class="row no-print" id="vlan-filter-bar" style="gap: .35rem; margin: .45rem 0 .6rem; flex-wrap: wrap; align-items: center;">
+  <span style="font-size: .78rem; color: var(--fg-dim);">[FILTRO VLAN]:</span>
+  {% for rv in rack_vlans %}
+  <button type="button" class="mini-btn vlan-chip" data-vlan="{{ rv.id }}">V{{ rv.id }} · {{ rv.label }}</button>
+  {% endfor %}
+  <button type="button" class="mini-btn danger" id="clear-vlan-filter" style="display:none;">[x] Todas las VLANs</button>
+</div>
+{% endif %}
+
+<div id="active-trace-banner" class="flash no-print" style="display: none; justify-content: space-between; align-items: center; margin-bottom: .65rem;">
+  <div>
+    <span class="flash-prefix">[TRAZADO FÍSICO]</span>
+    <b id="active-trace-text"></b>
+  </div>
+  <button type="button" class="mini-btn danger" id="clear-trace-btn">[x] Quitar trazado</button>
+</div>
+
+<p class="legend-bar">
+  {% for t in tipos %}
+  <span class="tag" data-bg="{{ colores[t] }}">
+    {{ iconos[t] | safe }} {{ t }}
+  </span>
+  {% endfor %}
+</p>
+
+<div class="rack-cabinet">
+  <div class="rack-header">
+    <span>CABINET // 19" EIA-310 — {{ site.name | upper }}</span>
+    <div class="row no-print" style="gap: .35rem;">
+      <button type="button" class="mini-btn" id="expand-all-units">[+] Expandir todo</button>
+      <button type="button" class="mini-btn" id="collapse-all-units">[-] Compactar todo</button>
+    </div>
+  </div>
+
+  {% set isps = nodes | selectattr('type', 'equalto', 'ISP') | list %}
+  {% if isps %}
+  <div class="rack-subheader">
+    <span>ACOMETIDAS WAN / INTERFACES ISP ({{ isps | length }})</span>
+    <span>{{ 'MULTI-WAN REDUNDANTE' if isps | length > 1 else 'ENLACE WAN' }}</span>
+  </div>
+  {% for isp in isps %}
+  <div class="rack-unit core-unit" data-vlan="{{ isp.vlan or '' }}" data-search="{{ (isp.name ~ ' isp wan ' ~ (isp.wan_iface or 'wan1') ~ ' ' ~ (isp.ip or '') ~ ' ' ~ (isp.location or '') ~ ' ' ~ (isp.notes or '')) | lower }}">
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+    <div class="rack-chassis">
+      <div class="chassis-info" style="margin-bottom: 0;">
+        <span class="u-badge">{{ (isp.wan_iface or 'wan1') | upper }}</span>
+        <span class="chassis-type" data-color="{{ colores['ISP'] }}">
+          {{ iconos['ISP'] | safe }} [ISP{{ ' · ' ~ isp.device_model if isp.device_model else '' }}]
+        </span>
+        <a href="?edit={{ isp.id }}" class="chassis-name">{{ isp.name }}</a>
+        <small>
+          {{ isp.ip or 'DHCP WAN' }}
+          {% if isp.parent_name %} -> <b>{{ isp.parent_name }} ({{ isp.parent_port_label or isp.wan_iface or 'wan1' }})</b>{% endif %}
+          {% if isp.notes %} | {{ isp.notes }}{% endif %}
+        </small>
+        <div class="row no-print" style="margin-left: auto; gap: .35rem; align-items: center;">
+          <span class="chassis-status"><span class="sys-led"></span> WAN UP</span>
+          <a href="?edit={{ isp.id }}" class="mini-btn" style="text-decoration:none;">[EDIT]</a>
+          <form method="post" action="{{ url_for('main.delete_node', node_id=isp.id) }}" style="margin:0;"
+                onsubmit="return confirm('¿Eliminar proveedor {{ isp.name }}?')">
+            <button type="submit" class="danger mini-del-btn">[DEL]</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% for srv in nodes if srv.type == 'Servidor' %}
+  <div class="rack-unit core-unit" data-vlan="{{ srv.vlan or '' }}" data-search="{{ (srv.name ~ ' servidor ' ~ (srv.device_model or '') ~ ' ' ~ (srv.ip or '') ~ ' ' ~ (srv.mac or '') ~ ' v' ~ (srv.vlan or '') ~ ' ' ~ (srv.location or '') ~ ' ' ~ (srv.notes or '')) | lower }}">
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+    <div class="rack-chassis">
+      <div class="chassis-info" style="margin-bottom: 0;">
+        <span class="u-badge">1U</span>
+        <span class="chassis-type" data-color="{{ colores['Servidor'] }}">
+          {{ iconos['Servidor'] | safe }} [SERVIDOR{{ ' · ' ~ srv.device_model if srv.device_model else '' }}]
+        </span>
+        <a href="?edit={{ srv.id }}" class="chassis-name">{{ srv.name }}</a>
+        <small>{{ srv.ip or 'DHCP/Sin IP' }} | VLAN {{ srv.vlan or '1' }}{% if srv.notes %} | {{ srv.notes }}{% endif %}</small>
+        <div class="row no-print" style="margin-left: auto; gap: .35rem; align-items: center;">
+          <span class="chassis-status"><span class="sys-led"></span> ONLINE</span>
+          <a href="?clone={{ srv.id }}" class="mini-btn" style="text-decoration:none;">[CLONAR]</a>
+          <a href="?edit={{ srv.id }}" class="mini-btn" style="text-decoration:none;">[EDIT]</a>
+          <form method="post" action="{{ url_for('main.delete_node', node_id=srv.id) }}" style="margin:0;"
+                onsubmit="return confirm('¿Eliminar {{ srv.name }} del rack?')">
+            <button type="submit" class="danger mini-del-btn">[DEL]</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+  </div>
+  {% endfor %}
+
+  {% for rt in nodes if rt.type == 'Router' %}
+  {% set rt_rj45 = rt.router_ports or 0 %}
+  {% set rt_sfp = rt.router_sfp_ports or 0 %}
+  {% set rt_total = rt_rj45 + rt_sfp %}
+  {% set ns_rt = namespace(count=0) %}
+  {% for (oid, pnum), lk in links.items() if oid == rt.id and pnum is not none %}{% set ns_rt.count = ns_rt.count + 1 %}{% endfor %}
+  <div class="rack-unit core-unit" data-vlan="{{ rt.vlan or '' }}" data-search="{{ (rt.name ~ ' router fibra sfp ' ~ (rt.device_model or '') ~ ' ' ~ (rt.ip or '') ~ ' ' ~ (rt.mac or '') ~ ' v' ~ (rt.vlan or '') ~ ' ' ~ (rt.location or '')) | lower }}">
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+    <div class="rack-chassis">
+      <details class="panel-collapsible" data-unit-key="rt-{{ rt.id }}" open>
+        <summary class="chassis-info panel-summary">
+          <span class="u-badge">1U</span>
+          <span class="chassis-type" data-color="{{ colores['Router'] }}">
+            {{ iconos['Router'] | safe }} [ROUTER{{ ' · ' ~ rt.device_model if rt.device_model else '' }}]
+          </span>
+          <strong class="chassis-name">{{ rt.name }}</strong>
+          <small>{{ rt.ip or 'sin IP' }} | RJ45: {{ rt_rj45 }}p | SFP Fibra: {{ rt_sfp }}p</small>
+          <small class="panel-stats">
+            En uso: <b>{{ ns_rt.count }}/{{ rt_total }}</b> | Libres: <b>{{ rt_total - ns_rt.count }}</b>
+          </small>
+          <div class="row panel-actions no-print" style="gap: .35rem; align-items: center;">
+            <a href="?edit={{ rt.id }}" class="mini-btn" style="text-decoration:none;">[CFG / MODELO]</a>
+            <form method="post" action="{{ url_for('main.delete_node', node_id=rt.id) }}" style="margin:0;"
+                  onsubmit="return confirm('¿Eliminar router {{ rt.name }}?')">
+              <button type="submit" class="danger mini-del-btn">[DEL]</button>
+            </form>
+            <span class="toggle-indicator">[−]</span>
+          </div>
+        </summary>
+        <div class="panel-body">
+          {% if rt_total %}
+            {{ grid('router', rt.id, rt_total, rt_rj45) }}
+          {% else %}
+            <p class="empty-slot">Sin puertos configurados. <a href="?edit={{ rt.id }}">Definir puertos RJ45 / Fibra SFP</a></p>
+          {% endif %}
+        </div>
+      </details>
+    </div>
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+  </div>
+  {% endfor %}
+
+  {% for fw in nodes if fw.type == 'Firewall' %}
+  {% set fw_total = fw.fw_ports or 0 %}
+  {% set ns_fw = namespace(count=0) %}
+  {% for (oid, pnum), lk in links.items() if oid == fw.id and pnum is not none %}{% set ns_fw.count = ns_fw.count + 1 %}{% endfor %}
+  <div class="rack-unit core-unit" data-vlan="{{ fw.vlan or '' }}" data-search="{{ (fw.name ~ ' firewall fortinet ' ~ (fw.device_model or '') ~ ' ' ~ (fw.ip or '') ~ ' ' ~ (fw.mac or '') ~ ' v' ~ (fw.vlan or '') ~ ' ' ~ (fw.location or '')) | lower }}">
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+    <div class="rack-chassis">
+      <details class="panel-collapsible" data-unit-key="fw-{{ fw.id }}" open>
+        <summary class="chassis-info panel-summary">
+          <span class="u-badge">1U</span>
+          <span class="chassis-type" data-color="{{ colores['Firewall'] }}">
+            {{ iconos['Firewall'] | safe }} [FIREWALL{{ ' · ' ~ fw.device_model if fw.device_model else '' }}]
+          </span>
+          <strong class="chassis-name">{{ fw.name }}</strong>
+          <small>{{ fw.ip or 'sin IP' }} | Puertos: {{ fw_total }}</small>
+          <small class="panel-stats">
+            En uso: <b>{{ ns_fw.count }}/{{ fw_total }}</b> | Libres: <b>{{ fw_total - ns_fw.count }}</b>
+          </small>
+          <div class="row panel-actions no-print" style="gap: .35rem; align-items: center;">
+            <a href="?edit={{ fw.id }}" class="mini-btn" style="text-decoration:none;">[CFG / MODELO]</a>
+            <form method="post" action="{{ url_for('main.delete_node', node_id=fw.id) }}" style="margin:0;"
+                  onsubmit="return confirm('¿Eliminar firewall {{ fw.name }}?')">
+              <button type="submit" class="danger mini-del-btn">[DEL]</button>
+            </form>
+            <span class="toggle-indicator">[−]</span>
+          </div>
+        </summary>
+        <div class="panel-body">
+          {% if fw_total %}
+            {{ grid('firewall', fw.id, fw_total, 0) }}
+          {% else %}
+            <p class="empty-slot">Sin puertos configurados. <a href="?edit={{ fw.id }}">Definir modelo y puertos</a></p>
+          {% endif %}
+        </div>
+      </details>
+    </div>
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+  </div>
+  {% endfor %}
+
+  {% for sw in nodes if sw.type == 'Switch' %}
+  {% set total = (sw.poe_ports or 0) + (sw.nopoe_ports or 0) %}
+  {% set ns_sw = namespace(count=0) %}
+  {% for (oid, pnum), lk in links.items() if oid == sw.id and pnum is not none %}{% set ns_sw.count = ns_sw.count + 1 %}{% endfor %}
+  <div class="rack-unit core-unit" data-vlan="{{ sw.vlan or '' }}" data-search="{{ (sw.name ~ ' switch ' ~ (sw.device_model or '') ~ ' ' ~ (sw.ip or '') ~ ' ' ~ (sw.mac or '') ~ ' v' ~ (sw.vlan or '') ~ ' ' ~ (sw.location or '')) | lower }}">
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+    <div class="rack-chassis">
+      <details class="panel-collapsible" data-unit-key="sw-{{ sw.id }}" open>
+        <summary class="chassis-info panel-summary">
+          <span class="u-badge">1U</span>
+          <span class="chassis-type" data-color="{{ colores['Switch'] }}">
+            {{ iconos['Switch'] | safe }} [SWITCH{{ ' · ' ~ sw.device_model if sw.device_model else '' }}]
+          </span>
+          <strong class="chassis-name">{{ sw.name }}</strong>
+          <small>{{ sw.ip or 'sin IP' }} | PoE: {{ sw.poe_ports or 0 }}p | Std: {{ sw.nopoe_ports or 0 }}p</small>
+          <small class="panel-stats">
+            Ocupados: <b>{{ ns_sw.count }}/{{ total }}</b> | Libres: <b>{{ total - ns_sw.count }}</b>
+          </small>
+          <div class="row panel-actions no-print" style="gap: .35rem; align-items: center;">
+            <a href="?edit={{ sw.id }}" class="mini-btn" style="text-decoration:none;">[EDIT]</a>
+            <form method="post" action="{{ url_for('main.delete_node', node_id=sw.id) }}" style="margin:0;"
+                  onsubmit="return confirm('¿Eliminar el switch {{ sw.name }}?')">
+              <button type="submit" class="danger mini-del-btn">[DEL]</button>
+            </form>
+            <span class="toggle-indicator">[−]</span>
+          </div>
+        </summary>
+        <div class="panel-body">
+          {% if total %}
+            {{ grid('switch', sw.id, total, sw.poe_ports or 0) }}
+          {% else %}
+            <p class="empty-slot">Sin puertos configurados. <a href="?edit={{ sw.id }}">Configurar ahora</a></p>
+          {% endif %}
+        </div>
+      </details>
+    </div>
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+  </div>
+  {% endfor %}
+
+  {% if panels %}
+  <div class="rack-subheader">
+    <span>PATCH PANELS ({{ panels | length }})</span>
+    <span>TOTAL NODOS: {{ nodes | length }}</span>
+  </div>
+  {% endif %}
+
+  {% for p in panels %}
+  {% set ns_used = namespace(count=0) %}
+  {% for n in nodes if n.panel_id == p.id %}{% set ns_used.count = ns_used.count + 1 %}{% endfor %}
+  <div class="rack-unit">
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+    <div class="rack-chassis">
+      <details class="panel-collapsible" data-unit-key="pp-{{ p.id }}" open>
+        <summary class="chassis-info panel-summary">
+          <span class="u-badge">1U</span>
+          <span class="chassis-type">{{ iconos['Panel'] | safe }} [PATCH PANEL]</span>
+          <strong class="chassis-name">{{ p.name }}</strong>
+          <small class="panel-stats">
+            Ocupados: <b>{{ ns_used.count }}/{{ p.ports }}</b> | Libres: <b>{{ p.ports - ns_used.count }}</b>
+          </small>
+          <div class="row panel-actions no-print" style="gap: .35rem; align-items: center;">
+            <button type="button" class="mini-btn toggle-panel-cfg" data-target="cfg-panel-{{ p.id }}">[CFG]</button>
+            <form method="post" action="{{ url_for('main.delete_panel', panel_id=p.id) }}" style="margin:0;"
+                  onsubmit="return confirm('¿Eliminar el patch panel {{ p.name }}?')">
+              <button type="submit" class="danger mini-del-btn">[DEL]</button>
+            </form>
+            <span class="toggle-indicator">[−]</span>
+          </div>
+        </summary>
+        <div class="panel-body">
+          <div id="cfg-panel-{{ p.id }}" class="details-pop no-print" style="display: none; margin-bottom: .5rem;">
+            <form method="post" action="{{ url_for('main.edit_panel', panel_id=p.id) }}" class="row" style="align-items: center;">
+              <span style="font-size: .78rem; color: var(--accent);">EDITAR PANEL:</span>
+              <input name="name" value="{{ p.name }}" required style="width: 180px;">
+              <input name="ports" type="number" min="1" max="96" value="{{ p.ports }}" style="width: 85px;">
+              <button type="submit">Guardar cambios</button>
+            </form>
+          </div>
+          {{ grid('panel', p.id, p.ports, 0) }}
+        </div>
+      </details>
+    </div>
+    <div class="rack-ear"><span>•</span><span>•</span></div>
+  </div>
+  {% endfor %}
+
+  {% if not nodes and not panels %}
+  <div class="empty-rack">
+    [ RACK VACÍO ] — Pulsa <b>[+ NUEVO NODO]</b> o <b>[+ PATCH PANEL]</b> arriba para comenzar el mapeo.
+  </div>
+  {% endif %}
+</div>
+
+<h2>Topología Lógica (Árbol de Enlaces)</h2>
+<div class="scroll tree">
+  {% if nodes %}{{ tree(none) }}{% else %}Agrega tu ISP, firewall, router o switch como primer nodo.{% endif %}
+</div>
+
+<script id="site-context" type="application/json">
+{
+  "tipos": {{ tipos | tojson }},
+  "siteVlans": {{ site_vlans | tojson }},
+  "isEdit": {{ 'true' if edit else 'false' }},
+  "isClone": {{ 'true' if is_clone else 'false' }},
+  "editId": {{ edit.id if edit and edit.id else 'null' }},
+  "panels": {
+    {% for p in panels %}
+    "{{ p.id }}": {
+      "ports": {{ p.ports }},
+      "used": {
+        {% set ns = namespace(first=true) %}
+        {% for n in nodes if n.panel_id == p.id and (not edit or not edit.id or n.id != edit.id) %}
+          {{ ',' if not ns.first }} "{{ n.panel_port }}": {{ n.name | tojson }}
+          {% set ns.first = false %}
+        {% endfor %}
+      }
+    }{{ ',' if not loop.last }}
+    {% endfor %}
+  },
+  "switches": {
+    {% for n in nodes if not edit or not edit.id or n.id != edit.id %}
+    "{{ n.id }}": {
+      "type": {{ n.type | tojson }},
+      "poe": {{ n.poe_ports or 0 }},
+      "rj45": {{ n.router_ports or 0 }},
+      "sfp": {{ n.router_sfp_ports or 0 }},
+      "total": {{
+        ((n.poe_ports or 0) + (n.nopoe_ports or 0)) if n.type == 'Switch'
+        else ((n.fw_ports or 0) if n.type == 'Firewall' else (((n.router_ports or 0) + (n.router_sfp_ports or 0)) if n.type == 'Router' else 0))
+      }},
+      "used": {
+        {% set ns = namespace(first=true) %}
+        {% for (oid, pnum), lk in links.items() if oid == n.id and pnum is not none and (not edit or not edit.id or lk.node.id != edit.id) %}
+          {{ ',' if not ns.first }} "{{ pnum }}": {{ lk.node.name | tojson }}
+          {% set ns.first = false %}
+        {% endfor %}
+      }
+    }{{ ',' if not loop.last }}
+    {% endfor %}
+  },
+  "selfUsedPorts": {
+    {% if edit and edit.id %}
+      {% set ns = namespace(first=true) %}
+      {% for (oid, pnum), lk in links.items() if oid == edit.id and pnum is not none %}
+        {{ ',' if not ns.first }} "{{ pnum }}": {{ lk.node.name | tojson }}
+        {% set ns.first = false %}
+      {% endfor %}
+    {% endif %}
+  },
+  "currentPanelPort": {{ edit.panel_port | tojson if edit and edit.panel_port else 'null' }},
+  "currentSwitchPort": {{ edit.switch_port | tojson if edit and edit.switch_port else 'null' }},
+  "currentLocalPort": {{ edit.local_port | tojson if edit and edit.local_port else 'null' }}
+}
+</script>
+
+<script>
+(() => {
+  document.querySelectorAll("[data-color]").forEach(el => {
+    const c = el.dataset.color;
+    if (el.classList.contains("node")) el.style.borderColor = c;
+    else el.style.color = c;
+  });
+  document.querySelectorAll("[data-bg]").forEach(el => {
+    el.style.background = el.dataset.bg;
+  });
+  document.querySelectorAll("[data-pct]").forEach(el => {
+    el.style.width = `${el.dataset.pct}%`;
+  });
+
+  document.getElementById("print-rack-btn")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    document.querySelectorAll(".panel-collapsible").forEach(d => { d.open = true; });
+    window.print();
+  });
+
+  const ctx = JSON.parse(document.getElementById("site-context").textContent);
+  const PANELS = ctx.panels;
+  const SWITCHES = ctx.switches;
+  const SELF_USED = ctx.selfUsedPorts || {};
+  const SITE_VLANS = ctx.siteVlans || {};
+  const currentPanelPort = ctx.currentPanelPort;
+  const currentSwitchPort = ctx.currentSwitchPort;
+  const currentLocalPort = ctx.currentLocalPort;
+
+  const wifiModal = document.getElementById("wifi-modal");
+  document.getElementById("open-wifi-modal-btn")?.addEventListener("click", () => wifiModal?.showModal());
+  document.getElementById("close-wifi-modal")?.addEventListener("click", () => wifiModal?.close());
+
+  const subnetModal = document.getElementById("subnet-modal");
+  document.getElementById("open-subnet-modal-btn")?.addEventListener("click", () => subnetModal?.showModal());
+  document.getElementById("close-subnet-modal")?.addEventListener("click", () => subnetModal?.close());
+
+  const nodeModal = document.getElementById("node-modal");
+  const openModalBtn = document.getElementById("open-node-modal-btn");
+  const closeModalBtn = document.getElementById("close-node-modal");
+
+  openModalBtn?.addEventListener("click", () => nodeModal?.showModal());
+  if (!ctx.isEdit) {
+    closeModalBtn?.addEventListener("click", (e) => {
+      e.preventDefault();
+      nodeModal?.close();
+    });
+  } else {
+    nodeModal?.showModal();
+  }
+  nodeModal?.addEventListener("click", (e) => {
+    if (e.target === nodeModal && !ctx.isEdit) nodeModal.close();
+  });
+
+  const vlanDrawer = document.getElementById("vlan-drawer");
+  const panelDrawer = document.getElementById("panel-drawer");
+  document.getElementById("toggle-vlan-bar-btn")?.addEventListener("click", () => {
+    panelDrawer.style.display = "none";
+    vlanDrawer.style.display = (vlanDrawer.style.display === "none") ? "block" : "none";
+  });
+  document.getElementById("close-vlan-drawer")?.addEventListener("click", () => { vlanDrawer.style.display = "none"; });
+  document.getElementById("toggle-panel-bar-btn")?.addEventListener("click", () => {
+    vlanDrawer.style.display = "none";
+    panelDrawer.style.display = (panelDrawer.style.display === "none") ? "block" : "none";
+  });
+  document.getElementById("close-panel-drawer")?.addEventListener("click", () => { panelDrawer.style.display = "none"; });
+
+  const vlanContainer = document.getElementById("site-vlan-rows");
+  const addVlanBtn = document.getElementById("add-vlan-rule-btn");
+  function bindRemoveBtn(btn) {
+    btn.addEventListener("click", () => btn.closest(".vlan-rule-row").remove());
+  }
+  vlanContainer.querySelectorAll(".remove-vlan-btn").forEach(bindRemoveBtn);
+  addVlanBtn?.addEventListener("click", () => {
+    document.getElementById("no-vlan-msg")?.remove();
+    const row = document.createElement("div");
+    row.className = "row vlan-rule-row";
+    row.style.alignItems = "center";
+    row.innerHTML = `
+      <input name="vlan_type" list="vlan-role-suggestions" placeholder="Rol / Nombre (ej. Infraestructura)" style="min-width: 210px;" required>
+      <input name="vlan_id" type="number" min="1" max="4094" placeholder="VLAN ID (ej. 10)" style="width: 140px;" required>
+      <input name="vlan_seg" placeholder="Segmento CIDR opcional (ej. 10.10.1.0/24)" style="min-width: 240px;">
+      <button type="button" class="danger remove-vlan-btn" style="margin:0; padding: .4rem .65rem;">[x]</button>
+    `;
+    bindRemoveBtn(row.querySelector(".remove-vlan-btn"));
+    vlanContainer.appendChild(row);
+    row.querySelector("input").focus();
+  });
+
+  const typeSel = document.getElementById("node-type");
+  const mainIpInput = document.getElementById("main-ip-input");
+  const mainIpHint = document.getElementById("main-ip-hint");
+  const mainVlanInput = document.getElementById("main-vlan-input");
+  const mainVlanHint = document.getElementById("main-vlan-hint");
+  const panelSel = document.getElementById("panel-select");
+  const panelPortWrap = document.getElementById("panel-port-wrap");
+  const panelPortSel = document.getElementById("panel-port-select");
+  const parentSel = document.getElementById("parent-select");
+  const swPortWrap = document.getElementById("switch-port-wrap");
+  const swPortSel = document.getElementById("switch-port-select");
+  const localPortWrap = document.getElementById("local-port-wrap");
+  const localPortSel = document.getElementById("local-port-select");
+  const fwPortsInput = document.getElementById("fw-ports");
+  const rtPortsInput = document.getElementById("router-ports");
+  const rtSfpInput = document.getElementById("router-sfp-ports");
+  const poePortsInput = document.getElementById("poe-ports");
+  const nopoePortsInput = document.getElementById("nopoe-ports");
+
+  let lastSuggestedIp = "";
+
+  function applyAutoVlanAndIp(force) {
+    const t = typeSel.value;
+    const rule = SITE_VLANS[t];
+    if (rule && rule.vlan) {
+      if (force || !mainVlanInput.value) mainVlanInput.value = rule.vlan;
+      mainVlanHint.textContent = `(Auto: V${rule.vlan})`;
+    } else {
+      if (force && !ctx.isEdit) mainVlanInput.value = "";
+      mainVlanHint.textContent = Object.keys(SITE_VLANS).length ? "(Lista / Manual)" : "(Manual)";
+    }
+    if (rule && rule.next_ip) {
+      mainIpHint.textContent = `[Usar libre: ${rule.next_ip}]`;
+      mainIpHint.onclick = () => { mainIpInput.value = rule.next_ip; lastSuggestedIp = rule.next_ip; };
+      if (!ctx.isEdit && (!mainIpInput.value || mainIpInput.value === lastSuggestedIp)) {
+        mainIpInput.value = rule.next_ip;
+        lastSuggestedIp = rule.next_ip;
+      }
+    } else {
+      mainIpHint.textContent = "";
+      mainIpHint.onclick = null;
+      if (!ctx.isEdit && mainIpInput.value === lastSuggestedIp) {
+        mainIpInput.value = "";
+        lastSuggestedIp = "";
+      }
+    }
+  }
+
+  function renderLocalPorts() {
+    const t = typeSel.value;
+    const hasParent = Boolean(parentSel.value);
+    localPortSel.innerHTML = "";
+
+    if (!hasParent || !["Router", "Switch", "Firewall"].includes(t)) {
+      localPortWrap.style.display = "none";
+      return;
+    }
+
+    let total = 0;
+    let rj45 = 0;
+    let poe = 0;
+    if (t === "Router") {
+      rj45 = parseInt(rtPortsInput?.value || "0", 10) || 0;
+      const sfp = parseInt(rtSfpInput?.value || "0", 10) || 0;
+      total = rj45 + sfp;
+    } else if (t === "Firewall") {
+      total = parseInt(fwPortsInput?.value || "0", 10) || 0;
+    } else if (t === "Switch") {
+      poe = parseInt(poePortsInput?.value || "0", 10) || 0;
+      const nopoe = parseInt(nopoePortsInput?.value || "0", 10) || 0;
+      total = poe + nopoe;
+    }
+
+    if (total < 1) {
+      localPortWrap.style.display = "none";
+      return;
+    }
+
+    localPortWrap.style.display = "flex";
+    const emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = "-- No especificar puerto local --";
+    localPortSel.appendChild(emptyOpt);
+
+    for (let i = 1; i <= total; i++) {
+      const ocupado = SELF_USED[String(i)];
+      const fwTag = (t === "Firewall") ? (i === 1 ? " (WAN1)" : (i === 2 ? " (WAN2)" : ` (port${i})`)) : "";
+      const rtTag = (t === "Router")
+        ? (i <= rj45 ? " (RJ45 Cobre)" : ` (SFP${i - rj45} 🔆 Fibra)`)
+        : "";
+      const poeTag = (t === "Switch" && i <= poe) ? " ⚡ PoE" : "";
+      const opt = document.createElement("option");
+      opt.value = i;
+      opt.textContent = ocupado
+        ? `Puerto ${String(i).padStart(2, "0")}${fwTag}${rtTag}${poeTag} [EN USO: ${ocupado}]`
+        : `Puerto ${String(i).padStart(2, "0")}${fwTag}${rtTag}${poeTag}`;
+      if (ocupado) opt.disabled = true;
+      if (currentLocalPort === i) opt.selected = true;
+      localPortSel.appendChild(opt);
+    }
+  }
+
+  function toggleByType(force = false) {
+    const t = typeSel.value;
+    const isSwitch = (t === "Switch");
+    const isFirewall = (t === "Firewall");
+    const isRouter = (t === "Router");
+    const isIsp = (t === "ISP");
+    const isCore = (t === "ISP" || t === "Switch" || t === "Router" || t === "Firewall");
+
+    document.querySelectorAll(".only-switch").forEach(el => { el.style.display = isSwitch ? "flex" : "none"; });
+    document.querySelectorAll(".only-firewall").forEach(el => { el.style.display = isFirewall ? "flex" : "none"; });
+    document.querySelectorAll(".only-router").forEach(el => { el.style.display = isRouter ? "flex" : "none"; });
+    document.querySelectorAll(".only-isp").forEach(el => { el.style.display = isIsp ? "flex" : "none"; });
+    document.querySelectorAll(".not-core").forEach(el => { el.style.display = isCore ? "none" : "flex"; });
+    document.querySelectorAll(".not-isp").forEach(el => { el.style.display = isIsp ? "none" : "flex"; });
+
+    applyAutoVlanAndIp(force);
+    renderSwitchPorts();
+    renderLocalPorts();
+
+    if (isCore) {
+      panelSel.value = "";
+      panelPortWrap.style.display = "none";
+    } else {
+      renderPanelPorts();
+    }
+  }
+
+  function renderPanelPorts() {
+    const pid = panelSel.value;
+    panelPortSel.innerHTML = "";
+    if (!pid || !PANELS[pid]) {
+      panelPortWrap.style.display = "none";
+      return;
+    }
+    panelPortWrap.style.display = "flex";
+    const info = PANELS[pid];
+    for (let i = 1; i <= info.ports; i++) {
+      const ocupado = info.used[String(i)];
+      const opt = document.createElement("option");
+      opt.value = i;
+      opt.textContent = ocupado
+        ? `Puerto ${String(i).padStart(2, "0")} [OCUPADO: ${ocupado}]`
+        : `Puerto ${String(i).padStart(2, "0")} [LIBRE]`;
+      if (ocupado) opt.disabled = true;
+      if (currentPanelPort === i) opt.selected = true;
+      panelPortSel.appendChild(opt);
+    }
+  }
+
+  function renderSwitchPorts() {
+    const sid = parentSel.value;
+    swPortSel.innerHTML = "";
+    if (!sid || !SWITCHES[sid]) {
+      swPortWrap.style.display = "none";
+      renderLocalPorts();
+      return;
+    }
+    swPortWrap.style.display = "flex";
+    const info = SWITCHES[sid];
+    const curNum = currentSwitchPort ? parseInt(String(currentSwitchPort).replace(/\D/g, ""), 10) : null;
+
+    if ((info.type === "Switch" || info.type === "Firewall" || info.type === "Router") && info.total > 0) {
+      for (let i = 1; i <= info.total; i++) {
+        const ocupado = info.used[String(i)];
+        const poe = (info.type === "Switch" && i <= info.poe) ? " ⚡ PoE" : "";
+        const fwTag = (info.type === "Firewall") ? (i === 1 ? " (WAN1)" : (i === 2 ? " (WAN2)" : ` (port${i})`)) : "";
+        const rtTag = (info.type === "Router")
+          ? (i <= info.rj45 ? " (RJ45 Cobre)" : ` (SFP${i - info.rj45} 🔆 Fibra)`)
+          : "";
+        const opt = document.createElement("option");
+        opt.value = i;
+        opt.textContent = ocupado
+          ? `Puerto ${String(i).padStart(2, "0")}${fwTag}${rtTag}${poe} [OCUPADO: ${ocupado}]`
+          : `Puerto ${String(i).padStart(2, "0")}${fwTag}${rtTag}${poe} [LIBRE]`;
+        if (ocupado) opt.disabled = true;
+        if (curNum === i) opt.selected = true;
+        swPortSel.appendChild(opt);
+      }
+    } else {
+      for (let i = 1; i <= 12; i++) {
+        const ocupado = info.used[String(i)];
+        const opt = document.createElement("option");
+        opt.value = i;
+        opt.textContent = ocupado ? `Interfaz ${i} [OCUPADO: ${ocupado}]` : `Interfaz ${i} [LIBRE]`;
+        if (ocupado) opt.disabled = true;
+        if (curNum === i) opt.selected = true;
+        swPortSel.appendChild(opt);
+      }
+    }
+    renderLocalPorts();
+  }
+
+  typeSel.addEventListener("change", () => toggleByType(true));
+  panelSel.addEventListener("change", renderPanelPorts);
+  parentSel.addEventListener("change", renderSwitchPorts);
+  [fwPortsInput, rtPortsInput, rtSfpInput, poePortsInput, nopoePortsInput].forEach(inp => {
+    inp?.addEventListener("input", renderLocalPorts);
+  });
+  toggleByType(!ctx.isEdit);
+
+  const unitBoxes = document.querySelectorAll(".panel-collapsible");
+  const savedUnits = JSON.parse(localStorage.getItem("nettrazo_collapsed_units") || "{}");
+  function syncUnitIndicator(det) {
+    const ind = det.querySelector(".toggle-indicator");
+    if (ind) ind.textContent = det.open ? "[−]" : "[+]";
+  }
+  unitBoxes.forEach(det => {
+    const key = det.dataset.unitKey;
+    if (savedUnits[key]) det.open = false;
+    syncUnitIndicator(det);
+    det.addEventListener("toggle", () => {
+      syncUnitIndicator(det);
+      if (det.open) delete savedUnits[key];
+      else savedUnits[key] = true;
+      localStorage.setItem("nettrazo_collapsed_units", JSON.stringify(savedUnits));
+    });
+  });
+  document.querySelectorAll(".panel-actions").forEach(box => box.addEventListener("click", e => e.stopPropagation()));
+  document.querySelectorAll(".toggle-panel-cfg").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const det = btn.closest(".panel-collapsible");
+      if (det && !det.open) det.open = true;
+      const cfgDiv = document.getElementById(btn.dataset.target);
+      if (cfgDiv) cfgDiv.style.display = (cfgDiv.style.display === "none") ? "block" : "none";
+    });
+  });
+  document.getElementById("expand-all-units")?.addEventListener("click", () => unitBoxes.forEach(d => { d.open = true; }));
+  document.getElementById("collapse-all-units")?.addEventListener("click", () => unitBoxes.forEach(d => { d.open = false; }));
+
+  // === FILTRO VISUAL DE VLANS + TRAZADO DE RUTA FÍSICA + GREP ===
+  const searchInput = document.getElementById("rack-search");
+  const searchCount = document.getElementById("search-count");
+  const clearSearchBtn = document.getElementById("clear-search-btn");
+  const allPorts = document.querySelectorAll(".port");
+  const coreUnits = document.querySelectorAll(".core-unit");
+  const treeItems = document.querySelectorAll(".tree-item");
+
+  const vlanChips = document.querySelectorAll(".vlan-chip");
+  const clearVlanBtn = document.getElementById("clear-vlan-filter");
+  const traceBanner = document.getElementById("active-trace-banner");
+  const traceText = document.getElementById("active-trace-text");
+  const clearTraceBtn = document.getElementById("clear-trace-btn");
+
+  let selectedVlan = "";
+  let tracedPortSet = null;
+
+  function applyRackFilters() {
+    const q = (searchInput?.value || "").trim().toLowerCase();
+    if (clearSearchBtn) clearSearchBtn.style.display = q ? "inline-block" : "none";
+    if (clearVlanBtn) clearVlanBtn.style.display = selectedVlan ? "inline-block" : "none";
+
+    vlanChips.forEach(chip => {
+      const active = chip.dataset.vlan === selectedVlan;
+      chip.style.outline = active ? "2px solid var(--accent)" : "";
+      chip.style.fontWeight = active ? "bold" : "";
+    });
+
+    const hasAnyFilter = Boolean(q || selectedVlan || tracedPortSet);
+    if (!hasAnyFilter) {
+      if (searchCount) searchCount.textContent = "";
+      allPorts.forEach(p => p.classList.remove("match", "dimmed"));
+      coreUnits.forEach(u => u.classList.remove("match", "dimmed"));
+      treeItems.forEach(li => li.classList.remove("match-node", "dimmed"));
+      return;
+    }
+
+    let matches = 0;
+    allPorts.forEach(p => {
+      const matchText = !q || (p.dataset.search || "").includes(q);
+      const matchVlan = !selectedVlan || (p.dataset.vlan || "") === selectedVlan;
+      const matchTrace = !tracedPortSet || tracedPortSet.has(p.dataset.portUid);
+      const hit = matchText && matchVlan && matchTrace;
+      p.classList.toggle("match", hit);
+      p.classList.toggle("dimmed", !hit);
+      if (hit) {
+        matches++;
+        const parentDet = p.closest(".panel-collapsible");
+        if (parentDet && !parentDet.open) parentDet.open = true;
+      }
+    });
+
+    coreUnits.forEach(u => {
+      if (tracedPortSet) {
+        u.classList.remove("match", "dimmed");
+        return;
+      }
+      const matchText = !q || (u.dataset.search || "").includes(q);
+      const matchVlan = !selectedVlan || (u.dataset.vlan || "") === selectedVlan;
+      const hit = matchText && matchVlan;
+      u.classList.toggle("match", hit);
+      u.classList.toggle("dimmed", !hit);
+      if (hit) matches++;
+    });
+
+    treeItems.forEach(li => {
+      const matchText = !q || (li.dataset.search || "").includes(q);
+      const matchVlan = !selectedVlan || (li.dataset.search || "").includes(`v${selectedVlan}`);
+      const hit = matchText && matchVlan;
+      li.classList.toggle("match-node", hit);
+      li.classList.toggle("dimmed", !hit);
+    });
+
+    if (searchCount) {
+      if (tracedPortSet) {
+        searchCount.textContent = `${matches} puerto(s) en ruta trazada`;
+      } else if (selectedVlan) {
+        searchCount.textContent = `${matches} coincidencia(s) en VLAN ${selectedVlan}`;
+      } else {
+        searchCount.textContent = `${matches} coincidencia(s) en rack`;
+      }
+    }
+  }
+
+  vlanChips.forEach(chip => {
+    chip.addEventListener("click", () => {
+      selectedVlan = (selectedVlan === chip.dataset.vlan) ? "" : chip.dataset.vlan;
+      applyRackFilters();
+    });
+  });
+
+  clearVlanBtn?.addEventListener("click", () => {
+    selectedVlan = "";
+    applyRackFilters();
+  });
+
+  document.querySelectorAll(".trace-path-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const uids = (btn.dataset.ports || "").split(",").filter(Boolean);
+      tracedPortSet = new Set(uids);
+      if (traceText) traceText.textContent = btn.dataset.label || "";
+      if (traceBanner) traceBanner.style.display = "flex";
+      applyRackFilters();
+      document.querySelector(".rack-cabinet")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+
+  clearTraceBtn?.addEventListener("click", () => {
+    tracedPortSet = null;
+    if (traceBanner) traceBanner.style.display = "none";
+    applyRackFilters();
+  });
+
+  searchInput?.addEventListener("input", applyRackFilters);
+  clearSearchBtn?.addEventListener("click", () => {
+    searchInput.value = "";
+    applyRackFilters();
+    searchInput.focus();
+  });
+})();
+</script>
+{% endblock %}

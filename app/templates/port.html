@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+{% block body %}
+<p class="no-print"><a href="{{ url_for('main.site', site_id=owner.site_id) }}">[←] Volver al rack de {{ owner.name }}</a></p>
+
+<h2>&gt; {{ kind | upper }}: {{ owner.name }} // PUERTO {{ fw_label | upper }} ({{ '%02d' % port }})</h2>
+
+{% if found %}
+  {% for n in found %}
+  <div class="card" style="margin-bottom: 1rem;">
+    <div class="row" style="justify-content: space-between; align-items: center;">
+      <div>
+        <b>{{ n.name }}</b> <small>[{{ n.type }}{{ ' · ' ~ n.device_model if n.device_model else '' }}]</small><br>
+        <small>
+          IP: <b>{{ n.ip or 'sin IP' }}</b>
+          | MAC: <b>{{ n.mac or '-' }}</b>
+          | VLAN: <b>{{ n.vlan or '-' }}</b>
+          {% if n.local_port %}| Puerto local: <b>P{{ '%02d' % n.local_port }}</b>{% endif %}
+        </small>
+      </div>
+      <div class="row" style="gap: .4rem;">
+        <a href="{{ url_for('main.site', site_id=owner.site_id, edit=n.id) }}" class="mini-btn" style="text-decoration:none;">[EDITAR NODO]</a>
+        <form method="post" style="margin:0;" onsubmit="return confirm('¿Desconectar {{ n.name }} de este puerto?')">
+          <input type="hidden" name="action" value="unlink_node">
+          <input type="hidden" name="unlink_node_id" value="{{ n.id }}">
+          <button type="submit" class="danger mini-btn">[DESCONECTAR]</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+{% endif %}
+
+{% set linkable_nodes = nodes | rejectattr('id', 'equalto', owner.id) | list if kind != 'panel' else nodes %}
+{% if linkable_nodes %}
+<form method="post" class="grid" style="margin-bottom: 1rem;">
+  <h3 style="grid-column: 1 / -1; margin: 0;">[🔗] Relacionar con un dispositivo ya creado</h3>
+  <input type="hidden" name="action" value="link_existing_node">
+
+  <label>Dispositivo existente
+    <select name="existing_node_id" id="existing-node-select" required>
+      <option value="">-- Elige un equipo del site --</option>
+      {% for nd in linkable_nodes %}
+      <option value="{{ nd.id }}">
+        {{ nd.name }} [{{ nd.type }}{{ ' · ' ~ nd.device_model if nd.device_model else '' }}{{ ' · ' ~ nd.ip if nd.ip else '' }}]
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+
+  {% if kind != 'panel' %}
+  <label id="existing-local-port-wrap" style="display: none;">Puerto de ese dispositivo (donde llega el enlace)
+    <select name="existing_local_port" id="existing-local-port-select"></select>
+  </label>
+  {% endif %}
+
+  <button type="submit">[🔗] Vincular a {{ fw_label | upper }}</button>
+</form>
+{% endif %}
+
+<form method="post" class="grid" style="margin-bottom: 1rem;">
+  <h3 style="grid-column: 1 / -1; margin: 0;">[+] Crear y conectar nuevo nodo en {{ fw_label | upper }}</h3>
+  <input type="hidden" name="action" value="save_port_node">
+  <label>Tipo de equipo
+    <select name="type" id="port-node-type">
+      {% for t in tipos %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Nombre / Hostname<input name="name" placeholder="ej. CAM-UCI-01 o SW-PIS02" required></label>
+  <label>Modelo<input name="device_model" placeholder="ej. MikroTik, Hikvision"></label>
+  <label>Dirección IP<input name="ip" id="port-ip-input" placeholder="10.10.102.x"></label>
+  <label>Dirección MAC<input name="mac" placeholder="AA:BB:CC:11:22:33"></label>
+  <label>VLAN ID<input name="vlan" id="port-vlan-input" type="number" min="1" max="4094" placeholder="Auto o elige"></label>
+  <label>Ubicación física / Área<input name="location" placeholder="ej. UCI / Consultorio 3"></label>
+  {% if kind != "panel" %}
+  <label>Patch panel (remate opcional)
+    <select name="panel_id">
+      <option value="">-- Conexión directa sin panel --</option>
+      {% for p in panels %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  <label>Notas / Etiqueta de roseta<input name="notes" placeholder="ej. Roseta R-14 / Patch cord"></label>
+  <button type="submit">Guardar y conectar en {{ fw_label | upper }}</button>
+</form>
+
+<form method="post" class="grid">
+  <h3 style="grid-column: 1 / -1; margin: 0;">## Reserva / Configuración de puerto físico</h3>
+  <input type="hidden" name="action" value="port_cfg">
+  <label>Etiqueta / Nombre del puerto (ej. HA, MGMT, UPLINK)
+    <input name="label" maxlength="24" value="{{ cfg.label if cfg and cfg.label else '' }}" placeholder="ej. HA, MGMT, WAN-FIBRA">
+  </label>
+  <label>VLAN nativa / asignada al puerto
+    <input name="vlan" type="number" min="1" max="4094" value="{{ cfg.vlan if cfg and cfg.vlan else '' }}" placeholder="ej. 10">
+  </label>
+  <label>Segmento CIDR documentado
+    <input name="segment" value="{{ cfg.segment if cfg and cfg.segment else '' }}" placeholder="ej. 10.10.102.0/24">
+  </label>
+  <button type="submit">Guardar config de puerto</button>
+</form>
+
+<script id="port-context" type="application/json">
+{
+  "siteVlans": {{ site_vlans | tojson }},
+  "devices": {
+    {% for nd in linkable_nodes %}
+    "{{ nd.id }}": {
+      "type": {{ nd.type | tojson }},
+      "poe": {{ nd.poe_ports or 0 }},
+      "rj45": {{ nd.router_ports or 0 }},
+      "sfp": {{ nd.router_sfp_ports or 0 }},
+      "total": {{
+        ((nd.poe_ports or 0) + (nd.nopoe_ports or 0)) if nd.type == 'Switch'
+        else ((nd.fw_ports or 0) if nd.type == 'Firewall' else (((nd.router_ports or 0) + (nd.router_sfp_ports or 0)) if nd.type == 'Router' else 0))
+      }},
+      "usedPorts": {
+        {% set ns = namespace(first=true) %}
+        {% for (oid, pnum), lk_node in links.items() if oid == nd.id and pnum is not none %}
+          {{ ',' if not ns.first }} "{{ pnum }}": {{ lk_node.name | tojson }}
+          {% set ns.first = false %}
+        {% endfor %}
+      }
+    }{{ ',' if not loop.last }}
+    {% endfor %}
+  }
+}
+</script>
+
+<script>
+(() => {
+  const ctx = JSON.parse(document.getElementById("port-context").textContent);
+  const SITE_VLANS = ctx.siteVlans || {};
+  const DEVICES = ctx.devices || {};
+
+  const typeSel = document.getElementById("port-node-type");
+  const ipInp = document.getElementById("port-ip-input");
+  const vlanInp = document.getElementById("port-vlan-input");
+
+  function syncNewNodeDefaults() {
+    if (!typeSel) return;
+    const rule = SITE_VLANS[typeSel.value];
+    if (rule) {
+      if (rule.vlan && !vlanInp.value) vlanInp.value = rule.vlan;
+      if (rule.next_ip && !ipInp.value) ipInp.value = rule.next_ip;
+    }
+  }
+  typeSel?.addEventListener("change", syncNewNodeDefaults);
+  syncNewNodeDefaults();
+
+  const existingSel = document.getElementById("existing-node-select");
+  const existingPortWrap = document.getElementById("existing-local-port-wrap");
+  const existingPortSel = document.getElementById("existing-local-port-select");
+
+  function syncExistingDevicePorts() {
+    if (!existingSel || !existingPortWrap || !existingPortSel) return;
+    const info = DEVICES[existingSel.value];
+    existingPortSel.innerHTML = "";
+    if (!info || !info.total || info.total < 1) {
+      existingPortWrap.style.display = "none";
+      return;
+    }
+    existingPortWrap.style.display = "flex";
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = "-- Sin puerto específico --";
+    existingPortSel.appendChild(noneOpt);
+
+    for (let i = 1; i <= info.total; i++) {
+      const occ = info.usedPorts[String(i)];
+      const fwTag = (info.type === "Firewall") ? (i === 1 ? " (WAN1)" : (i === 2 ? " (WAN2)" : ` (port${i})`)) : "";
+      const rtTag = (info.type === "Router")
+        ? (i <= info.rj45 ? " (RJ45 Cobre)" : ` (SFP${i - info.rj45} 🔆 Fibra)`)
+        : "";
+      const poeTag = (info.type === "Switch" && i <= info.poe) ? " ⚡ PoE" : "";
+      const opt = document.createElement("option");
+      opt.value = i;
+      opt.textContent = occ
+        ? `Puerto ${String(i).padStart(2, "0")}${fwTag}${rtTag}${poeTag} [EN USO: ${occ}]`
+        : `Puerto ${String(i).padStart(2, "0")}${fwTag}${rtTag}${poeTag}`;
+      if (occ) opt.disabled = true;
+      existingPortSel.appendChild(opt);
+    }
+  }
+  existingSel?.addEventListener("change", syncExistingDevicePorts);
+  syncExistingDevicePorts();
+})();
+</script>
+{% endblock %}

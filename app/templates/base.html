@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es" data-theme="matrix">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NetTrazo // NOC Mapper</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script>
+    (() => {
+      try {
+        const savedTheme = localStorage.getItem("nettrazo_theme");
+        if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-radar" aria-hidden="true"></div>
+
+  <header class="topbar no-print">
+    <div class="brand-group">
+      <a href="{{ url_for('main.index') }}" class="brand-link">
+        <span class="status-dot"></span>
+        <span>NETTRAZO</span>
+      </a>
+      <span class="brand-tag">// NOC MAPPER · ROOT</span>
+    </div>
+
+    <div class="topbar-actions">
+      <label class="theme-picker">
+        <span>TEMA:</span>
+        <select id="theme-select" aria-label="Seleccionar tema visual">
+          <option value="matrix">NOC MATRIX</option>
+          <option value="cyber">CYBER BLUE</option>
+          <option value="amber">AMBER CRT</option>
+          <option value="paper">LIGHT LAB</option>
+        </select>
+      </label>
+
+      <a href="{{ url_for('main.backup_db') }}" class="backup-btn">[↓] BACKUP DB</a>
+
+      <form method="post" action="{{ url_for('main.restore_db') }}" enctype="multipart/form-data"
+            id="restore-db-form" style="display: inline-flex; margin: 0;">
+        <input type="file" name="backup_file" id="restore-db-input" accept=".db,application/x-sqlite3" style="display: none;">
+        <button type="button" class="backup-btn" id="restore-db-btn">[↑] RESTAURAR DB</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="container">
+    {% for m in get_flashed_messages() %}
+      <div class="flash">
+        <span class="flash-prefix">[SYS]</span>
+        <span>{{ m }}</span>
+      </div>
+    {% endfor %}
+
+    {% block body %}{% endblock %}
+  </main>
+
+  <script>
+    (() => {
+      const sel = document.getElementById("theme-select");
+      const root = document.documentElement;
+      const current = root.getAttribute("data-theme") || "matrix";
+      if (sel) {
+        sel.value = current;
+        sel.addEventListener("change", () => {
+          root.setAttribute("data-theme", sel.value);
+          try {
+            localStorage.setItem("nettrazo_theme", sel.value);
+          } catch (e) {}
+        });
+      }
+
+      const restoreBtn = document.getElementById("restore-db-btn");
+      const restoreInput = document.getElementById("restore-db-input");
+      const restoreForm = document.getElementById("restore-db-form");
+
+      restoreBtn?.addEventListener("click", () => restoreInput?.click());
+      restoreInput?.addEventListener("change", () => {
+        if (!restoreInput.files || !restoreInput.files.length) return;
+        const nombre = restoreInput.files[0].name;
+        const ok = confirm(`¿Restaurar y sobrescribir la base de datos actual con "${nombre}"?`);
+        if (ok) {
+          restoreForm.submit();
+        } else {
+          restoreInput.value = "";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block body %}
+
+<!-- ================= HERO / BANNER TERMINAL NETTRAZO ================= -->
+<section class="noc-hero">
+  <div class="noc-hero-left">
+    <div class="noc-kicker">[ SYS.NETOPS // PHYSICAL & LOGICAL INFRASTRUCTURE MAPPER ]</div>
+    <pre class="ascii-logo" aria-label="NetTrazo">
+ _   _ _____ _____ _____ ____      _     _____ ___  
+| \ | | ____|_   _|_   _|  _ \    / \   |__  // _ \ 
+|  \| |  _|   | |   | | | |_) |  / _ \    / /| | | |
+| |\  | |___  | |   | | |  _ <  / ___ \  / /_| |_| |
+|_| \_|_____| |_|   |_| |_| \_\/_/   \_\/____|\___/ </pre>
+    <p class="noc-sub">
+      Trazabilidad física de racks 19", patch panels, matriz PoE, segmentación VLAN y topología de enlaces.
+    </p>
+  </div>
+
+  <div class="noc-telemetry">
+    <div class="tel-box">
+      <span class="tel-label">SITES ACTIVOS</span>
+      <span class="tel-val">{{ '%02d' % totales.sites }}</span>
+    </div>
+    <div class="tel-box">
+      <span class="tel-label">NODOS EN RED</span>
+      <span class="tel-val">{{ '%03d' % totales.nodes }}</span>
+    </div>
+    <div class="tel-box">
+      <span class="tel-label">PATCH PANELS</span>
+      <span class="tel-val">{{ '%02d' % totales.panels }}</span>
+    </div>
+    <div class="tel-box">
+      <span class="tel-label">MOTOR DB</span>
+      <span class="tel-val" style="font-size: .95rem; color: #00ff88;">SQLITE // OK</span>
+    </div>
+  </div>
+</section>
+
+<!-- ================= CREAR NUEVO SITE ================= -->
+<div class="terminal-panel">
+  <div class="terminal-panel-head">
+    <span>[+] DESPLEGAR NUEVO SITE / MDF</span>
+    <span class="dim-tag">CMD: INIT_SITE</span>
+  </div>
+
+  <datalist id="new-site-vlan-suggestions">
+    {% for sug in vlan_sugerencias %}
+    <option value="{{ sug }}">
+    {% endfor %}
+  </datalist>
+
+  <form method="post" class="grid" style="border: none; background: transparent; padding: .9rem;">
+    <label>Nombre del site / Sede
+      <input name="name" placeholder="ej. Hospital Joya - MDF Principal" required>
+    </label>
+    <label>Ubicación física
+      <input name="location" placeholder="ej. Planta Baja / Cuarto TI">
+    </label>
+
+    <div style="grid-column: 1 / -1;">
+      <details>
+        <summary>[⚙] Definir VLANs del Site (lógicas como Infraestructura o por tipo de equipo)</summary>
+        <div style="margin-top: .6rem; padding: .75rem; background: #050b08; border: 1px dashed #1a4d2e;">
+          <div id="new-site-vlan-rows" style="display: flex; flex-direction: column; gap: .5rem;"></div>
+          <div class="row" style="margin-top: .6rem;">
+            <button type="button" class="mini-btn" id="add-site-vlan-btn">[+] Agregar VLAN</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <button type="submit">[ EXECUTE // CREAR SITE ]</button>
+  </form>
+</div>
+
+<!-- ================= GRID TÁCTICO DE SITES REGISTRADOS ================= -->
+<h2 style="margin-top: 1.6rem;">SITES REGISTRADOS ({{ sites | length }})</h2>
+
+<div class="site-cards-grid">
+  {% for s in sites %}
+  <div class="site-card-wrap">
+    <a href="{{ url_for('main.site', site_id=s.id) }}" class="site-card">
+      <div class="site-card-top">
+        <span class="site-id">ID://{{ '%02d' % s.id }}</span>
+      </div>
+
+      <div class="site-card-title" style="margin-top: .35rem;">&gt; {{ s.name }}</div>
+      <div class="site-card-loc">{{ s.location or 'Sin ubicación física definida' }}</div>
+
+      <div class="site-card-metrics">
+        <span>NODOS: <b>{{ s.node_count }}</b></span>
+        <span>PANELES: <b>{{ s.panel_count }}</b></span>
+        <span>PTS RACK: <b>{{ s.panel_ports }}</b></span>
+      </div>
+
+      <div class="site-card-cta">[ ABRIR RACK Y TOPOLOGÍA ➔ ]</div>
+    </a>
+
+    <div class="row site-del-form" style="gap: .3rem;">
+      <button type="button" class="mini-del-btn open-edit-site-btn"
+              data-id="{{ s.id }}" data-name="{{ s.name }}" data-loc="{{ s.location or '' }}"
+              title="Editar nombre/ubicación">[EDIT]</button>
+      <button type="button" class="mini-del-btn open-clone-site-btn"
+              data-id="{{ s.id }}" data-name="{{ s.name }}" data-loc="{{ s.location or '' }}"
+              title="Clonar plantilla de VLANs y Patch Panels">[CLONAR]</button>
+      <form method="post" action="{{ url_for('main.delete_site', site_id=s.id) }}" style="margin:0;"
+            onsubmit="return confirm('¿ELIMINAR SITE \'{{ s.name }}\'?\nSe borrarán sus {{ s.node_count }} nodo(s) y {{ s.panel_count }} patch panel(s) de forma permanente.')">
+        <button type="submit" class="danger mini-del-btn" title="Eliminar site {{ s.name }}">[DEL]</button>
+      </form>
+    </div>
+  </div>
+  {% else %}
+  <div class="empty-rack" style="grid-column: 1 / -1;">
+    [ SIN SEDES EN BASE DE DATOS ] — Ejecuta <b>INIT_SITE</b> arriba para registrar tu primer MDF o sucursal.
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Modal Editar Site -->
+<dialog id="edit-site-modal" class="hud-modal" style="max-width: 500px;">
+  <div class="terminal-panel-head">
+    <span>[⚙] EDITAR DATOS DEL SITE</span>
+    <button type="button" class="danger mini-del-btn" id="close-edit-site-btn">[x]</button>
+  </div>
+  <form method="post" id="edit-site-form" class="grid" style="border:none; background:transparent;">
+    <label>Nombre del Site
+      <input name="name" id="edit-site-name" required>
+    </label>
+    <label>Ubicación física
+      <input name="location" id="edit-site-loc">
+    </label>
+    <button type="submit">Guardar cambios</button>
+  </form>
+</dialog>
+
+<!-- Modal Clonar Site -->
+<dialog id="clone-site-modal" class="hud-modal" style="max-width: 520px;">
+  <div class="terminal-panel-head">
+    <span>[+] CLONAR PLANTILLA DE SITE (VLANS + PANELES)</span>
+    <button type="button" class="danger mini-del-btn" id="close-clone-site-btn">[x]</button>
+  </div>
+  <form method="post" id="clone-site-form" class="grid" style="border:none; background:transparent;">
+    <label>Nombre del nuevo Site
+      <input name="name" id="clone-site-name" required>
+    </label>
+    <label>Ubicación física
+      <input name="location" id="clone-site-loc">
+    </label>
+    <button type="submit">Crear copia del Site</button>
+  </form>
+</dialog>
+
+<script>
+(() => {
+  const container = document.getElementById("new-site-vlan-rows");
+  const addBtn = document.getElementById("add-site-vlan-btn");
+
+  function addRow() {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.style.alignItems = "center";
+    row.innerHTML = `
+      <input name="vlan_type" list="new-site-vlan-suggestions" placeholder="Rol / Nombre (ej. Infraestructura)" style="min-width: 210px;" required>
+      <input name="vlan_id" type="number" min="1" max="4094" placeholder="VLAN ID (ej. 10)" style="width: 140px;" required>
+      <input name="vlan_seg" placeholder="Segmento CIDR opcional (ej. 10.10.1.0/24)" style="min-width: 240px;">
+      <button type="button" class="danger" style="margin:0; padding: .4rem .65rem;">[x]</button>
+    `;
+    row.querySelector("button").addEventListener("click", () => row.remove());
+    container.appendChild(row);
+    row.querySelector("input").focus();
+  }
+
+  addBtn?.addEventListener("click", addRow);
+
+  const editModal = document.getElementById("edit-site-modal");
+  const editForm = document.getElementById("edit-site-form");
+  document.querySelectorAll(".open-edit-site-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      editForm.action = `/site/${btn.dataset.id}/edit`;
+      document.getElementById("edit-site-name").value = btn.dataset.name;
+      document.getElementById("edit-site-loc").value = btn.dataset.loc;
+      editModal.showModal();
+    });
+  });
+  document.getElementById("close-edit-site-btn")?.addEventListener("click", () => editModal.close());
+
+  const cloneModal = document.getElementById("clone-site-modal");
+  const cloneForm = document.getElementById("clone-site-form");
+  document.querySelectorAll(".open-clone-site-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      cloneForm.action = `/site/${btn.dataset.id}/clone`;
+      document.getElementById("clone-site-name").value = `${btn.dataset.name} - IDF`;
+      document.getElementById("clone-site-loc").value = btn.dataset.loc;
+      cloneModal.showModal();
+    });
+  });
+  document.getElementById("close-clone-site-btn")?.addEventListener("click", () => cloneModal.close());
+})();
+</script>
+{% endblock %}
